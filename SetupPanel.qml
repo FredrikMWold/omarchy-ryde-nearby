@@ -39,6 +39,20 @@ Panel {
     owner: root.barIdentity
     bar: root.bar
     open: root.opened
+
+    // Let clicks reach the bar directly until omacom/omarchy#16648 is fixed.
+    mask: Region {
+      width: panel.screenW
+      height: panel.screenH
+      Region {
+        intersection: Intersection.Subtract
+        x: panel.barPos === "right" ? panel.screenW - panel._barStripSize : 0
+        y: panel.barPos === "bottom" ? panel.screenH - panel._barStripSize : 0
+        width: panel.barPos === "left" || panel.barPos === "right" ? panel._barStripSize : panel.screenW
+        height: panel.barPos === "top" || panel.barPos === "bottom" ? panel._barStripSize : panel.screenH
+      }
+    }
+
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(400))
     contentHeight: panel.fittedContentHeight(
