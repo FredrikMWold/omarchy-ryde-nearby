@@ -4,8 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 import owntracks
@@ -17,6 +16,9 @@ class LocationTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name)
+        state = patch.object(owntracks, "STATE_DIR", self.base)
+        state.start()
+        self.addCleanup(state.stop)
         self.location_path = self.base / "state/location.json"
         self.cache_path = self.base / "cache/data.json"
         for name, value in (
@@ -43,28 +45,26 @@ class LocationTests(unittest.TestCase):
     def test_missing_saved_position_is_not_a_default(self):
         self.assertIsNone(ryde_data.saved_location())
 
-    def test_phone_priority_and_expiry(self):
+    def test_last_phone_fix_survives_silence_and_manual_override(self):
         report = {"_type": "location", "lat": 59.9, "lon": 10.7, "acc": 8, "tst": 1000}
-        self.base.joinpath("runtime").mkdir()
-        ryde_data.save_location(self.position)
         with patch.object(owntracks.time, "time", return_value=1010) as clock, \
-                patch.object(ryde_data, "build_data", side_effect=lambda loc: {"location": loc}), \
-                patch.object(ryde_data, "precise_location", return_value={"source": "Wi-Fi"}) as wifi:
+                patch.object(ryde_data, "build_data", side_effect=lambda loc: {"location": loc}):
             owntracks.accept(report)
+            clock.return_value = 90000
             owntracks.accept({**report, "tst": 990, "lat": 40})
-            self.assertEqual(self.run_main()[1]["location"], self.position)
-            phone = self.run_main("--automatic")[1]["location"]
+            phone = self.run_main()[1]["location"]
             self.assertEqual(phone["source"], "OwnTracks")
             self.assertEqual(phone["lat"], report["lat"])
-            wifi.assert_not_called()
-            clock.return_value = 1301
-            self.assertEqual(self.run_main()[1]["location"]["source"], "Wi-Fi")
+            self.assertEqual(self.run_main("--set-location", "59.91", "10.75", "Oslo")[1]["location"], self.position)
+            owntracks.accept({**report, "tst": 90000})
+            self.assertEqual(self.run_main()[1]["location"], self.position)
+            self.assertEqual(self.run_main("--automatic")[1]["location"]["tst"], 90000)
 
     def test_unusable_phone_reports_are_ignored(self):
         report = {"_type": "location", "lat": 59.9, "lon": 10.7, "acc": 8, "tst": 1000}
         with patch.object(owntracks.time, "time", return_value=1000):
             for change in ({"lat": True}, {"lon": 181}, {"acc": 1001}, {"acc": 0},
-                           {"tst": 699}, {"tst": 1100}, {"_type": "transition"}):
+                           {"tst": 0}, {"tst": 1100}, {"_type": "transition"}):
                 self.assertIsNone(owntracks.location({**report, **change}))
 
     def test_manual_position_survives_reload(self):
@@ -84,45 +84,41 @@ class LocationTests(unittest.TestCase):
             ryde_data.saved_location()
 
     def test_unavailable_position_never_fetches_or_caches_default_data(self):
-        with patch.object(
-            ryde_data, "precise_location",
-            side_effect=ryde_data.LocationUnavailable("Search for a place"),
-        ), patch.object(ryde_data, "build_data") as build:
+        with patch.object(ryde_data, "build_data") as build:
             code, payload = self.run_main()
         self.assertEqual(code, 1)
+        self.assertIn("Location unknown", payload["error"])
         self.assertEqual(payload["errorCode"], "location_unavailable")
         self.assertIsNone(payload["location"])
         self.assertFalse(self.cache_path.exists())
         build.assert_not_called()
 
-    def test_manual_selection_is_persisted_and_skips_geoclue(self):
+    def test_manual_selection_is_persisted(self):
         data = {"location": self.position, "vehicles": []}
         with patch.object(
             ryde_data, "build_data", return_value=data
-        ) as build, patch.object(ryde_data, "precise_location") as precise:
+        ) as build:
             code, payload = self.run_main("--set-location", "59.91", "10.75", "Oslo")
         self.assertEqual(code, 0)
         self.assertEqual(payload, data)
         self.assertEqual(json.loads(self.cache_path.read_text()), data)
         self.assertEqual(ryde_data.saved_location(), self.position)
         build.assert_called_once_with(self.position)
-        precise.assert_not_called()
 
     def test_refresh_uses_manual_position(self):
         ryde_data.save_location(self.position)
         with patch.object(
             ryde_data, "build_data", return_value={"location": self.position}
-        ) as build, patch.object(ryde_data, "precise_location") as precise:
+        ) as build:
             code, _ = self.run_main()
         self.assertEqual(code, 0)
         build.assert_called_once_with(self.position)
-        precise.assert_not_called()
 
-    def test_automatic_clears_override_and_uses_geoclue(self):
+    def test_clearing_override_keeps_phone_position(self):
         ryde_data.save_location(self.position)
         automatic = {**self.position, "isManual": False, "accuracy": 50}
         with patch.object(
-            ryde_data, "precise_location", return_value=automatic
+            owntracks, "latest", return_value=automatic
         ) as precise, patch.object(
             ryde_data, "build_data", return_value={"location": automatic}
         ) as build:
@@ -134,10 +130,7 @@ class LocationTests(unittest.TestCase):
 
     def test_failed_automatic_does_not_restore_manual_position(self):
         ryde_data.save_location(self.position)
-        with patch.object(
-            ryde_data, "precise_location",
-            side_effect=ryde_data.LocationUnavailable("No accurate location found"),
-        ), patch.object(ryde_data, "build_data") as build:
+        with patch.object(ryde_data, "build_data") as build:
             code, payload = self.run_main("--automatic")
         self.assertEqual(code, 1)
         self.assertIsNone(payload["location"])
@@ -160,18 +153,14 @@ class LocationTests(unittest.TestCase):
     def test_lost_automatic_location_removes_cached_position(self):
         self.cache_path.parent.mkdir(parents=True)
         self.cache_path.write_text('{"location": "old position"}')
-        with patch.object(
-            ryde_data, "precise_location",
-            side_effect=ryde_data.LocationUnavailable("No accurate location found"),
-        ):
-            code, payload = self.run_main()
+        code, payload = self.run_main()
         self.assertEqual(code, 1)
         self.assertIsNone(payload["location"])
         self.assertFalse(self.cache_path.exists())
 
     def test_outside_service_area_is_explicit_and_retains_position(self):
         with patch.object(
-            ryde_data, "precise_location", return_value=self.position
+            owntracks, "latest", return_value=self.position
         ), patch.object(
             ryde_data, "build_data",
             side_effect=RuntimeError("No Ryde service area is near Oslo"),
@@ -241,7 +230,7 @@ class SearchTests(unittest.TestCase):
         ), patch.object(
             ryde_data, "search_locations", return_value={"results": []}
         ), patch.object(
-            ryde_data, "precise_location"
+            owntracks, "latest"
         ) as precise, patch.object(
             ryde_data, "save_location"
         ) as save, contextlib.redirect_stdout(output):
@@ -255,68 +244,6 @@ class SearchTests(unittest.TestCase):
         with patch.object(ryde_data, "urlopen", side_effect=TimeoutError("Timed out")):
             with self.assertRaisesRegex(RuntimeError, "Could not reach Entur"):
                 ryde_data.search_locations("Oslo")
-
-
-class GeoClueTests(unittest.TestCase):
-    def setUp(self):
-        location = Mock()
-        location.props.latitude = 59.91
-        location.props.longitude = 10.75
-        location.props.description = "Wi-Fi"
-        location.props.accuracy = 100
-        self.location = location
-        self.simple = Mock()
-        self.simple.get_location.return_value = location
-        bus = Mock()
-        bus.call_sync.return_value.unpack.return_value = (True,)
-        self.gio = Mock()
-        self.gio.bus_get_sync.return_value = bus
-        self.geoclue = Mock()
-        self.geoclue.Simple.new_sync.return_value = self.simple
-        self.glib = Mock()
-        self.glib.Error = type("GeoClueError", (Exception,), {})
-        self.glib.MainContext.default.return_value.pending.return_value = False
-        repository = SimpleNamespace(
-            Geoclue=self.geoclue, Gio=self.gio, GLib=self.glib
-        )
-        patches = [
-            patch.dict(
-                ryde_data.sys.modules,
-                {"gi": Mock(), "gi.repository": repository},
-            ),
-            patch.object(ryde_data.threading, "Timer"),
-            patch.object(ryde_data.time, "sleep"),
-            patch.object(ryde_data.time, "monotonic", side_effect=[0, 1, 13]),
-        ]
-        for replacement in patches:
-            replacement.start()
-            self.addCleanup(replacement.stop)
-
-    def test_acceptable_accuracy_returns_real_position(self):
-        for accuracy in (1, 1000):
-            self.location.props.accuracy = accuracy
-            with patch.object(ryde_data.time, "monotonic", side_effect=[0, 1]):
-                position = ryde_data.precise_location()
-            self.assertEqual(position["lat"], 59.91)
-            self.assertEqual(position["accuracy"], accuracy)
-            self.assertFalse(position["isManual"])
-
-    def test_poor_or_unknown_accuracy_requires_search(self):
-        for accuracy in (0, 1001):
-            self.location.props.accuracy = accuracy
-            with patch.object(ryde_data.time, "monotonic", side_effect=[0, 1, 13]):
-                with self.assertRaisesRegex(ryde_data.LocationUnavailable, "Search"):
-                    ryde_data.precise_location()
-
-    def test_no_fix_requires_search(self):
-        self.simple.get_location.return_value = None
-        with self.assertRaisesRegex(ryde_data.LocationUnavailable, "Search"):
-            ryde_data.precise_location()
-
-    def test_dbus_error_requires_search_instead_of_crashing(self):
-        self.gio.bus_get_sync.side_effect = self.glib.Error("No session bus")
-        with self.assertRaisesRegex(ryde_data.LocationUnavailable, "No session bus"):
-            ryde_data.precise_location()
 
 
 class DistanceTests(unittest.TestCase):

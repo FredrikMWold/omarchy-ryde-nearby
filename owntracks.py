@@ -6,13 +6,8 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-MAX_AGE = 300
 PORT = 8083
-
-
-def fix_path():
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    return runtime / "fredrik.ryde-nearby.owntracks.json"
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "fredrik.ryde-nearby"
 
 
 def location(report):
@@ -23,7 +18,7 @@ def location(report):
         return None
     now = time.time()
     if not (-90 <= lat <= 90 and -180 <= lon <= 180 and 0 < accuracy <= 1000
-            and now - MAX_AGE <= timestamp <= now + 30):
+            and 0 < timestamp <= now + 30):
         return None
     return {
         "lat": lat, "lon": lon, "accuracy": accuracy, "tst": timestamp,
@@ -33,7 +28,7 @@ def location(report):
 
 def latest():
     try:
-        return location(json.loads(fix_path().read_text()))
+        return location(json.loads((STATE_DIR / "phone.json").read_text()))
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -45,7 +40,7 @@ def accept(report):
     previous = latest()
     if previous and previous["tst"] >= fix["tst"]:
         return
-    path = fix_path()
+    path = STATE_DIR / "phone.json"
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps({
         "_type": "location", "lat": fix["lat"], "lon": fix["lon"],
@@ -89,8 +84,8 @@ class PhoneServer(HTTPServer):
 
 
 def listen():
-    state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-    config = state / "fredrik.ryde-nearby/owntracks.json"
+    os.umask(0o077)
+    config = STATE_DIR / "owntracks.json"
     if not config.exists():
         return
     settings = json.loads(config.read_text())

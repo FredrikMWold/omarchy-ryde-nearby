@@ -240,13 +240,14 @@ Panel {
   }
 
   function locationLabel() {
-    if (!location) return "Position not set"
+    if (!location) return "Location unknown"
     if (location.isManual) return "Manual position"
     var accuracy = Number(location.accuracy || 0)
-    return accuracy > 0
-      ? (location.source === "OwnTracks" ? "OwnTracks" : "Location")
-        + " ±" + Math.round(accuracy) + " m"
-      : "Current location"
+    var minutes = Math.floor((nowSeconds - location.tst) / 60)
+    var age = minutes < 1 ? "just now" : minutes < 60 ? minutes + " min ago"
+      : minutes < 1440 ? Math.floor(minutes / 60) + " h ago"
+      : Math.floor(minutes / 1440) + " d ago"
+    return "OwnTracks ±" + Math.round(accuracy) + " m · " + age
   }
 
   function nearestTitle() {
@@ -828,10 +829,10 @@ Panel {
             Text {
               width: parent.width
               text: root.loading && !root.location
-                ? "Trying automatic location. You can also search below."
+                ? "Checking OwnTracks. You can also search below."
                 : !root.location
                   ? (root.errorMessage || "Search for a place to set your position.")
-                  : "Search for a place, or drag the map to move your position."
+                  : "Search or drag the map to override OwnTracks."
               wrapMode: Text.WordWrap
               color: root.secondaryText
               font.family: root.bar.fontFamily
@@ -910,12 +911,13 @@ Panel {
                 onClicked: root.saveMapPosition()
               }
               Button {
-                text: "Use automatic location"
+                text: "Use OwnTracks"
+                visible: root.location !== null && root.location.isManual
                 focusable: true
                 enabled: !root.loading
                 onClicked: {
                   root.cancelLocationEdit()
-                  if (root.hostWidget) root.hostWidget.useAutomaticLocation()
+                  if (root.hostWidget) root.hostWidget.useOwnTracks()
                 }
               }
               Button {

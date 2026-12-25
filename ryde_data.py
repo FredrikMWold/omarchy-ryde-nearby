@@ -8,9 +8,7 @@ import math
 import os
 import statistics
 import struct
-import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -146,108 +144,6 @@ def haversine_km(lat1, lon1, lat2, lon2):
         + math.cos(phi1) * math.cos(phi2) * math.sin(delta_lon / 2) ** 2
     )
     return 2 * radius * math.asin(math.sqrt(value))
-
-
-def precise_location():
-    try:
-        import gi
-
-        gi.require_version("Geoclue", "2.0")
-        from gi.repository import Geoclue, Gio, GLib
-    except (ImportError, ValueError) as error:
-        raise LocationUnavailable(
-            f"Automatic location unavailable: {error}. Search for a place to set your position."
-        ) from error
-
-    agent = None
-    try:
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-
-        def agent_registered():
-            reply = bus.call_sync(
-                "org.freedesktop.DBus",
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "NameHasOwner",
-                GLib.Variant(
-                    "(s)",
-                    ("org.freedesktop.GeoClue2.DemoAgent",),
-                ),
-                GLib.VariantType("(b)"),
-                Gio.DBusCallFlags.NONE,
-                1000,
-                None,
-            )
-            return reply.unpack()[0]
-
-        if not agent_registered():
-            agent = subprocess.Popen(
-                ["/usr/lib/geoclue-2.0/demos/agent"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            time.sleep(0.8)
-            if agent.poll() is not None and not agent_registered():
-                raise RuntimeError(
-                    "GeoClue authorization agent could not start"
-                )
-
-        cancellable = Gio.Cancellable()
-        creation_timeout = threading.Timer(8, cancellable.cancel)
-        creation_timeout.start()
-        try:
-            simple = Geoclue.Simple.new_sync(
-                "fredrik.ryde-nearby",
-                Geoclue.AccuracyLevel.EXACT,
-                cancellable,
-            )
-        except GLib.Error as error:
-            raise RuntimeError(
-                f"GeoClue could not get a location: {error.message}"
-            ) from error
-        finally:
-            creation_timeout.cancel()
-
-        best = [None]
-
-        def read_location(*_args):
-            location = simple.get_location()
-            if location is None:
-                return
-            best[0] = {
-                "lat": location.props.latitude,
-                "lon": location.props.longitude,
-                "accuracy": round(location.props.accuracy),
-                "source": location.props.description or "GeoClue",
-                "label": "Current location",
-                "isManual": False,
-            }
-
-        read_location()
-        simple.connect("notify::location", read_location)
-        deadline = time.monotonic() + 12
-        context = GLib.MainContext.default()
-        while time.monotonic() < deadline:
-            while context.pending():
-                context.iteration(False)
-            if best[0] is not None and 0 < best[0]["accuracy"] <= 1000:
-                return best[0]
-            time.sleep(0.1)
-    except (OSError, RuntimeError, GLib.Error) as error:
-        raise LocationUnavailable(
-            f"Automatic location unavailable: {error}. Search for a place to set your position."
-        ) from error
-    finally:
-        if agent is not None and agent.poll() is None:
-            agent.terminate()
-            try:
-                agent.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                agent.kill()
-                agent.wait(timeout=2)
-    raise LocationUnavailable(
-        "No accurate location found. Search for a place to set your position."
-    )
 
 
 def fetch_json(url):
@@ -601,11 +497,11 @@ def main():
                     lat, lon = map(float, args.set_location[:2])
                 except ValueError as error:
                     raise RuntimeError("Choose a valid position on the map") from error
-                location = manual_location(lat, lon, args.set_location[2])
-                save_location(location)
+                save_location(manual_location(lat, lon, args.set_location[2]))
                 CACHE_PATH.unlink(missing_ok=True)
-            else:
-                location = saved_location() or owntracks.latest() or precise_location()
+            location = saved_location() or owntracks.latest()
+            if location is None:
+                raise LocationUnavailable("Location unknown. Search for a place to set your position.")
             encoded = json.dumps(
                 build_data(location),
                 ensure_ascii=True,

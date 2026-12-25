@@ -15,24 +15,18 @@ The repository root contains `manifest.json` and is installed at
 
 ## Setup and use
 
-The install roots are `geoclue`, `libnotify`, `python-gobject`, and
-`qt6-location`. Python and Qt Positioning are pulled transitively. The plugin
+The install roots are `python` and `qt6-location`. The plugin
 checks functional requirements before loading the map and presents an
 Omarchy-native setup view when anything is missing. Its setup button opens a
-visible Omarchy terminal, uses `omarchy pkg add`, and installs a UID-scoped
-GeoClue authorization file. `libnotify` is required by GeoClue's authorization
-agent, which keeps accurate Wi-Fi positioning reliable across shell restarts.
+visible Omarchy terminal and uses `omarchy pkg add`.
 
 Click the scooter icon in the bar to open the panel. The map uses
-GeoClue with BeaconDB Wi-Fi positioning, CARTO tiles using OpenStreetMap data,
-and
-Ryde's public GBFS feed through Entur.
+CARTO tiles using OpenStreetMap data and Ryde's public GBFS feed through Entur.
 
-GeoClue sends nearby Wi-Fi access-point information to BeaconDB to determine
-the position. Coordinates are then used locally to select the closest Ryde
-service area and calculate distances; they are not sent to Entur. If GeoClue
-cannot return a result within one kilometre of accuracy, no default position
-is used. The panel instead offers a place/address search through Entur's
+Your position is used locally to select the closest Ryde service area and
+calculate distances; it is not sent to Entur. Without an eligible OwnTracks
+fix or a saved manual position, the panel shows **Location unknown** and
+offers a place/address search through Entur's
 Norwegian geocoder. Only searches you explicitly submit are sent to Entur.
 
 Select a search result, drag the map to fine-tune the position under the
@@ -40,9 +34,8 @@ crosshair, then choose **Use map center**. The location button in the panel
 header also lets you search or move an existing position. Manual positions
 are labelled and saved locally under
 `~/.local/state/fredrik.ryde-nearby/location.json` (or `$XDG_STATE_HOME`) and
-used for subsequent refreshes and shell restarts. Choose **Use automatic
-location** to clear the override and resume automatic positioning. Old cached
-Stavanger-fallback data is ignored.
+override OwnTracks across refreshes and restarts. Choose **Use OwnTracks**
+to clear the override and return to the latest phone position.
 
 ### OwnTracks over Tailscale
 
@@ -54,10 +47,11 @@ and accepts only the configured phone. Use OwnTracks HTTP mode with
 `http://<computer Tailscale IPv4>:8083/location` (Tailscale encrypts transport).
 No separate service or password is required.
 
-Each refresh prefers a manual override, then a phone fix no older than five
-minutes with reported accuracy within 1 km, then GeoClue. Delayed reports
-cannot overwrite newer fixes. Only the latest accepted fix is kept in the
-user runtime directory; the normal scooter cache also includes the position.
+The latest valid phone fix (reported accuracy within 1 km) is saved in
+`phone.json` beside `owntracks.json` even while a manual override is active.
+It never expires. The panel shows its age separately from scooter freshness.
+Delayed reports cannot overwrite newer fixes. The normal scooter cache also
+includes the position.
 
 Qt Location and Ryde's GBFS feed do not provide elevation. The plugin therefore
 caches a broad one-degree SRTM1 terrain tile from the public AWS Terrain Tiles
@@ -106,7 +100,7 @@ while the feed's remaining range is the primary value.
 Keyboard controls: arrows or H/J/K/L pan, `+` and `-` zoom, `C` recentres,
 `R` refreshes, `N`/`P` move through scooters, and `X` clears a selection.
 Cached refresh failures remain visible without hiding otherwise usable map
-data. If automatic positioning fails, the previous position and scooters
+data. If neither location source is available, the previous position and scooters
 are cleared so they cannot be mistaken for your current location.
 
 Run the location/search regression tests with

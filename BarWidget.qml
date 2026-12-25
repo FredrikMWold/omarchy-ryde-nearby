@@ -67,7 +67,7 @@ BarWidget {
       : usingCachedData ? " · cached data" : ""
   readonly property string distanceLabel:
     !requirementsReady ? "Ryde setup required"
-    : !location ? (loading ? "Finding your position" : "Set your Ryde position")
+    : !location ? (loading ? "Checking OwnTracks" : "Location unknown")
     : nearestDistanceKm < 0
       ? "No scooters within 1.5 km" + dataStatusLabel
       : nearestDistanceKm < 1
@@ -113,7 +113,7 @@ BarWidget {
       var payload = JSON.parse(text)
       if (!payload || payload.error || !payload.location
           || payload.location.isFallback
-          || payload.location.source === "Saved location"
+          || (!payload.location.isManual && payload.location.source !== "OwnTracks")
           || (!Array.isArray(payload.vehicles)
             && !Array.isArray(payload.markers)))
         return false
@@ -242,14 +242,10 @@ BarWidget {
   function setLocation(lat, lon, label) {
     if (!requirementsReady || fetchProcess.running) return
     mapData = null
-    location = {
-      lat: lat, lon: lon, accuracy: 0,
-      label: label, source: "Manual location", isManual: true
-    }
     refresh(["--set-location", String(lat), String(lon), label])
   }
 
-  function useAutomaticLocation() {
+  function useOwnTracks() {
     if (!requirementsReady || fetchProcess.running) return
     mapData = null
     location = null

@@ -218,7 +218,7 @@ Panel {
 
           Text {
             width: parent.width
-            text: "Opens an Omarchy terminal and may ask for your administrator password. Wi-Fi positioning uses BeaconDB; terrain data is cached later."
+            text: "Opens an Omarchy terminal and may ask for your administrator password."
             color: Qt.darker(Color.popups.text, 1.35)
             wrapMode: Text.WordWrap
             font.family: root.bar.fontFamily
