@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
 
+import owntracks
 import ryde_data
 
 
@@ -41,6 +42,30 @@ class LocationTests(unittest.TestCase):
 
     def test_missing_saved_position_is_not_a_default(self):
         self.assertIsNone(ryde_data.saved_location())
+
+    def test_phone_priority_and_expiry(self):
+        report = {"_type": "location", "lat": 59.9, "lon": 10.7, "acc": 8, "tst": 1000}
+        self.base.joinpath("runtime").mkdir()
+        ryde_data.save_location(self.position)
+        with patch.object(owntracks.time, "time", return_value=1010) as clock, \
+                patch.object(ryde_data, "build_data", side_effect=lambda loc: {"location": loc}), \
+                patch.object(ryde_data, "precise_location", return_value={"source": "Wi-Fi"}) as wifi:
+            owntracks.accept(report)
+            owntracks.accept({**report, "tst": 990, "lat": 40})
+            self.assertEqual(self.run_main()[1]["location"], self.position)
+            phone = self.run_main("--automatic")[1]["location"]
+            self.assertEqual(phone["source"], "OwnTracks")
+            self.assertEqual(phone["lat"], report["lat"])
+            wifi.assert_not_called()
+            clock.return_value = 1301
+            self.assertEqual(self.run_main()[1]["location"]["source"], "Wi-Fi")
+
+    def test_unusable_phone_reports_are_ignored(self):
+        report = {"_type": "location", "lat": 59.9, "lon": 10.7, "acc": 8, "tst": 1000}
+        with patch.object(owntracks.time, "time", return_value=1000):
+            for change in ({"lat": True}, {"lon": 181}, {"acc": 1001}, {"acc": 0},
+                           {"tst": 699}, {"tst": 1100}, {"_type": "transition"}):
+                self.assertIsNone(owntracks.location({**report, **change}))
 
     def test_manual_position_survives_reload(self):
         ryde_data.save_location(self.position)

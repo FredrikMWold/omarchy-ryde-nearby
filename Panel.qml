@@ -142,7 +142,7 @@ Panel {
     searchError = ""
     searchCompleted = false
     searchProcess.command = [
-      "python", hostWidget.pluginPath + "/ryde_data.py", "--search", searchQuery
+      "python", "-B", hostWidget.pluginPath + "/ryde_data.py", "--search", searchQuery
     ]
     searchProcess.running = true
   }
@@ -244,7 +244,8 @@ Panel {
     if (location.isManual) return "Manual position"
     var accuracy = Number(location.accuracy || 0)
     return accuracy > 0
-      ? "Location ±" + Math.round(accuracy) + " m"
+      ? (location.source === "OwnTracks" ? "OwnTracks" : "Location")
+        + " ±" + Math.round(accuracy) + " m"
       : "Current location"
   }
 

@@ -233,7 +233,7 @@ BarWidget {
     errorMessage = ""
     processOutput = ""
     processError = ""
-    fetchProcess.command = ["python", root.pluginPath + "/ryde_data.py"]
+    fetchProcess.command = ["python", "-B", root.pluginPath + "/ryde_data.py"]
       .concat(argumentsList || [])
     syncPanel()
     fetchProcess.running = true
@@ -355,6 +355,21 @@ BarWidget {
       requirementRetry.restart()
       root.syncPanel()
     }
+  }
+
+  Process {
+    id: phoneReceiver
+    command: ["python", root.pluginPath + "/owntracks.py"]
+    running: root.requirementsReady
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && root.requirementsReady) receiverRetry.restart()
+    }
+  }
+
+  Timer {
+    id: receiverRetry
+    interval: 30000
+    onTriggered: if (root.requirementsReady) phoneReceiver.running = true
   }
 
   Process {

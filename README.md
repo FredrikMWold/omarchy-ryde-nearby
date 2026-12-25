@@ -41,8 +41,23 @@ header also lets you search or move an existing position. Manual positions
 are labelled and saved locally under
 `~/.local/state/fredrik.ryde-nearby/location.json` (or `$XDG_STATE_HOME`) and
 used for subsequent refreshes and shell restarts. Choose **Use automatic
-location** to clear the override and try GeoClue again. Old cached
+location** to clear the override and resume automatic positioning. Old cached
 Stavanger-fallback data is ignored.
+
+### OwnTracks over Tailscale
+
+The widget starts its own receiver when `$XDG_STATE_HOME/fredrik.ryde-nearby/owntracks.json`
+(default `~/.local/state/fredrik.ryde-nearby/owntracks.json`) contains
+`{"computer":"<computer Tailscale IPv4>","phone":"<phone Tailscale IPv4>"}`.
+Reload the plugin after changing addresses. The listener binds to `tailscale0`
+and accepts only the configured phone. Use OwnTracks HTTP mode with
+`http://<computer Tailscale IPv4>:8083/location` (Tailscale encrypts transport).
+No separate service or password is required.
+
+Each refresh prefers a manual override, then a phone fix no older than five
+minutes with reported accuracy within 1 km, then GeoClue. Delayed reports
+cannot overwrite newer fixes. Only the latest accepted fix is kept in the
+user runtime directory; the normal scooter cache also includes the position.
 
 Qt Location and Ryde's GBFS feed do not provide elevation. The plugin therefore
 caches a broad one-degree SRTM1 terrain tile from the public AWS Terrain Tiles

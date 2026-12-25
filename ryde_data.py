@@ -17,6 +17,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+import owntracks
+
 ENTUR_BASE = "https://api.entur.io/mobility/v2/gbfs/v3"
 GEOCODER_URL = "https://api.entur.io/geocoder/v1/search"
 ENTUR_HEADERS = {
@@ -603,9 +605,7 @@ def main():
                 save_location(location)
                 CACHE_PATH.unlink(missing_ok=True)
             else:
-                location = saved_location()
-                if location is None:
-                    location = precise_location()
+                location = saved_location() or owntracks.latest() or precise_location()
             encoded = json.dumps(
                 build_data(location),
                 ensure_ascii=True,
