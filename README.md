@@ -1,6 +1,6 @@
 # Ryde nearby
 
-An Omarchy bar widget that opens a native QML panel of available Ryde scooters
+An Omarchy bar widget that opens a native QML panel of available Ryde and Voi scooters
 near the device's current location.
 
 ## Install
@@ -21,7 +21,7 @@ Omarchy-native setup view when anything is missing. Its setup button opens a
 visible Omarchy terminal and uses `omarchy pkg add`.
 
 Click the scooter icon in the bar to open the panel. The map uses
-CARTO tiles using OpenStreetMap data and Ryde's public GBFS feed through Entur.
+CARTO tiles using OpenStreetMap data and public GBFS feeds through Entur.
 
 Your position is used locally to select the closest Ryde service area and
 calculate distances; it is not sent to Entur. Without an eligible OwnTracks
@@ -53,13 +53,18 @@ It never expires. The panel shows its age separately from scooter freshness.
 Delayed reports cannot overwrite newer fixes. The normal scooter cache also
 includes the position.
 
-Qt Location and Ryde's GBFS feed do not provide elevation. The plugin therefore
+Qt Location and the GBFS feeds do not provide elevation. The plugin therefore
 caches a broad one-degree SRTM1 terrain tile from the public AWS Terrain Tiles
 dataset and performs elevation sampling locally. It never sends the precise
 user or scooter coordinates to an elevation API.
 
 The map displays nearby available scooters within 1.5 kilometres.
-Ryde/Entur data is fetched with the required `ET-Client-Name` header.
+Entur feeds are fetched with the required `ET-Client-Name` header. If one
+operator is unavailable, the other remains visible with a warning.
+Outlines use muted versions of [Ryde green](https://www.ryde-technology.com/)
+(`#65B747`) and [Voi coral](https://apps.apple.com/no/app/id1395921017) (`#D97972`).
+Mixed clusters are split between both colors. The nearest scooter and bar
+indicator consider both providers.
 
 Data is prefetched every minute and cached under
 `~/.cache/fredrik.ryde-nearby/data.json`, so the panel opens immediately. The
@@ -80,8 +85,9 @@ Omarchy theme. Geofence polygons are not shown because the feed's zone rules
 must be interpreted before a boundary can be labelled accurately.
 
 Map interaction is based on Qt Location's `MapView`. Mouse dragging pans
-directly without release acceleration, and mouse-wheel zoom handles Wayland's
-mouse/touchpad wheel-device ambiguity. Pinch rotation and tilt are disabled,
+directly without release acceleration. Scroll vertically with two fingers on
+a trackpad or use the mouse wheel to zoom around the pointer without holding
+a modifier key. Pinch rotation and tilt are disabled,
 and the geographic center is locked for the complete pinch gesture so
 releasing it cannot move the map.
 
@@ -91,11 +97,9 @@ as the map zooms in, and applies a capped, gentle repulsion to overlapping
 individual markers from zoom level 18. Clicking a cluster zooms into it. The
 nearest and selected scooters receive additional visual emphasis.
 
-Ryde publishes `max_range_meters: 56300` for its standing scooter type, so the
-panel treats 0 km as 0% and 56.3 km as 100%. The displayed percentage is the
-remaining range as a proportion of that published maximum; it is not a direct
-battery state-of-charge field. It is shown only in selected-scooter details,
-while the feed's remaining range is the primary value.
+Battery dots and selected-scooter details use `current_fuel_percent` when
+available, otherwise the remaining range divided by the vehicle type's
+published maximum range.
 
 Keyboard controls: arrows or H/J/K/L pan, `+` and `-` zoom, `C` recentres,
 `R` refreshes, `N`/`P` move through scooters, and `X` clears a selection.

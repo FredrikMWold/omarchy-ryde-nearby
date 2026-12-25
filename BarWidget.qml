@@ -401,7 +401,7 @@ BarWidget {
         root.refreshFailed = true
         root.errorMessage = root.payloadError(root.processOutput)
           || root.processError.trim()
-          || "Could not refresh Ryde scooters"
+          || "Could not refresh scooters"
       }
       root.syncPanel()
     }

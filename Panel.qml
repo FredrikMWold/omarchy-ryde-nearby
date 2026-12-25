@@ -48,7 +48,17 @@ Panel {
   readonly property bool editingLocation: locationEditorOpen || !location
   readonly property bool hasMapPosition: location !== null || draftLocation !== null
   readonly property bool showStatusStrip:
-    !editingLocation && errorMessage !== ""
+    !editingLocation && (errorMessage !== "" || !!unavailableProvider)
+  readonly property string unavailableProvider:
+    mapData && mapData.unavailable && mapData.unavailable.length
+      ? mapData.unavailable[0] : ""
+  readonly property color rydeGreen: "#65B747"
+  readonly property color voiCoral: "#D97972"
+
+  function providerColor(provider) {
+    return provider === "Voi" ? voiCoral : rydeGreen
+  }
+
   readonly property color secondaryText: Color.muted
   readonly property color successColor:
     paletteColor("green", Color.accent)
@@ -191,6 +201,7 @@ Panel {
 
   function markerMatches(left, right) {
     if (!left || !right || left.count > 1 || right.count > 1) return false
+    if ((left.provider || "Ryde") !== (right.provider || "Ryde")) return false
     if (left.vehicleId && right.vehicleId)
       return left.vehicleId === right.vehicleId
     return Number(left.lat) === Number(right.lat)
@@ -255,7 +266,7 @@ Panel {
     if (!mapData) return loading ? "Finding scooters…" : "Ryde nearby"
     var nearest = nearestVehicle()
     if (!nearest) return "No scooters nearby"
-    return "Nearest " + approximateDistance(nearest)
+    return "Nearest " + (nearest.provider || "Ryde") + " " + approximateDistance(nearest)
   }
 
   function availabilityLabel() {
@@ -274,7 +285,7 @@ Panel {
       return mapData
         ? "Refresh failed · data " + dataAgeLabel()
         : errorMessage
-    return ""
+    return unavailableProvider ? unavailableProvider + " feed unavailable" : ""
   }
 
   function clusterRadius() {
@@ -290,6 +301,7 @@ Panel {
   function markerRecord(marker, active) {
     return {
       active: active,
+      provider: active ? marker.provider : "",
       vehicleId: active ? marker.vehicleId : null,
       lat: active ? Number(marker.lat) : 0,
       lon: active ? Number(marker.lon) : 0,
@@ -308,7 +320,7 @@ Panel {
   }
 
   function publishMarkers(markers) {
-    var capacity = Math.max(markers.length, sourceVehicles().length + 16)
+    var capacity = markers.length
     while (markerModel.count < capacity)
       markerModel.append(markerRecord(null, false))
 
@@ -328,7 +340,10 @@ Panel {
       var point = mapView.map.fromCoordinate(
         coordinate(vehicle.lat, vehicle.lon), false
       )
+      if (point.x < -80 || point.x > mapView.width + 80
+          || point.y < -80 || point.y > mapView.height + 80) continue
       markers.push({
+        provider: vehicle.provider || "Ryde",
         vehicleId: vehicle.vehicleId,
         lat: vehicle.lat,
         lon: vehicle.lon,
@@ -417,6 +432,7 @@ Panel {
       }
       if (!cluster) {
         clusters.push({
+          provider: vehicle.provider || "Ryde",
           vehicleId: vehicle.vehicleId,
           lat: vehicle.lat,
           lon: vehicle.lon,
@@ -436,6 +452,7 @@ Panel {
         continue
       }
       var count = cluster.count + 1
+      if (cluster.provider !== (vehicle.provider || "Ryde")) cluster.provider = "Mixed"
       cluster.vehicleId = null
       cluster.lat = (cluster.lat * cluster.count + vehicle.lat) / count
       cluster.lon = (cluster.lon * cluster.count + vehicle.lon) / count
@@ -722,6 +739,7 @@ Panel {
             Text {
               width: parent.width
               text: root.nearestTitle()
+              textFormat: Text.PlainText
               color: Color.popups.text
               elide: Text.ElideRight
               font.family: root.bar.fontFamily
@@ -963,6 +981,9 @@ Panel {
                 }
               }
               function onZoomLevelChanged() { clusterTimer.restart() }
+              function onCenterChanged() {
+                if (root.clusterRadius() === 0 && !clusterTimer.running) clusterTimer.start()
+              }
             }
 
             MapCircle {
@@ -1007,6 +1028,7 @@ Panel {
               delegate: MapQuickItem {
                 id: scooterPoint
                 required property bool active
+                required property string provider
                 required property var vehicleId
                 required property real lat
                 required property real lon
@@ -1021,6 +1043,7 @@ Panel {
                 required property real offsetX
                 required property real offsetY
                 readonly property var markerData: ({
+                  "provider": provider,
                   "vehicleId": vehicleId,
                   "lat": lat,
                   "lon": lon,
@@ -1062,7 +1085,7 @@ Panel {
                     ? scooterPoint.count
                       + " scooters, nearest "
                       + root.approximateDistance(scooterPoint.markerData)
-                    : "Scooter, "
+                    : scooterPoint.provider + " scooter, "
                       + root.approximateDistance(scooterPoint.markerData)
                       + " away, "
                       + root.markerRange(scooterPoint.markerData)
@@ -1090,10 +1113,20 @@ Panel {
                     height: width
                     radius: width / 2
                     color: scooterPoint.cluster
-                      ? root.softInfoColor : Color.popups.background
-                    border.color: scooterPoint.selected
-                      ? root.softSelectionColor : root.softInfoColor
-                    border.width: 2
+                      ? root.providerColor(scooterPoint.provider) : Color.popups.background
+                    border.color: root.providerColor(scooterPoint.provider)
+                    border.width: scooterPoint.cluster ? 0 : 3
+
+                    Rectangle {
+                      visible: scooterPoint.provider === "Mixed"
+                      anchors.fill: parent
+                      radius: width / 2
+                      gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.499; color: root.rydeGreen }
+                        GradientStop { position: 0.501; color: root.voiCoral }
+                      }
+                    }
 
                     Text {
                       id: clusterCount
@@ -1103,7 +1136,7 @@ Panel {
                       anchors.verticalCenterOffset: Style.spaceReal(1)
                       text: scooterPoint.count > 99
                         ? "99+" : scooterPoint.count
-                      color: Color.background
+                      color: "#151516"
                       font.family: root.bar.fontFamily
                       font.pixelSize: Style.font.bodySmall
                       font.bold: true
@@ -1176,8 +1209,8 @@ Panel {
                   height: 40
                   radius: 20
                   color: Color.popups.background
-                  border.color: root.softSelectionColor
-                  border.width: 2
+                  border.color: root.providerColor(root.selectedMarker?.provider)
+                  border.width: 3
 
                   ScooterIcon {
                     anchors.centerIn: parent
@@ -1258,6 +1291,7 @@ Panel {
               anchors.rightMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
               text: root.statusMessage()
+              textFormat: Text.PlainText
               color: Color.popups.text
               elide: Text.ElideRight
               font.family: root.bar.fontFamily
@@ -1310,8 +1344,10 @@ Panel {
               Text {
                 width: parent.width
                 text: root.selectedMarker
-                  ? root.approximateDistance(root.selectedMarker) + " away"
+                  ? (root.selectedMarker.provider || "Ryde") + " · "
+                    + root.approximateDistance(root.selectedMarker) + " away"
                   : ""
+                textFormat: Text.PlainText
                 color: Color.popups.text
                 elide: Text.ElideRight
                 font.family: root.bar.fontFamily

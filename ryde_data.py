@@ -10,6 +10,7 @@ import statistics
 import struct
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -24,17 +25,22 @@ ENTUR_HEADERS = {
     "User-Agent": "fredrik-omarchy-ryde-nearby/1.1",
 }
 SYSTEMS = (
-    ("rydeaalesund", "Ålesund", 62.4722, 6.1495),
-    ("rydefredrikstad", "Fredrikstad", 59.2181, 10.9298),
-    ("rydeoslo", "Oslo", 59.9139, 10.7522),
-    ("rydeporsgrunn", "Porsgrunn", 59.1405, 9.6561),
-    ("rydesandefjord", "Sandefjord", 59.1313, 10.2166),
-    ("rydesarpsborg", "Sarpsborg", 59.2841, 11.1096),
-    ("rydeskien", "Skien", 59.2096, 9.6090),
-    ("rydestavanger", "Stavanger", 58.9700, 5.7331),
-    ("rydetonsberg", "Tønsberg", 59.2675, 10.4076),
-    ("rydetromso", "Tromsø", 69.6492, 18.9553),
-    ("rydetrondheim", "Trondheim", 63.4305, 10.3951),
+    ("Ålesund", 62.4722, 6.1495, "rydeaalesund"),
+    ("Arendal", 58.4618, 8.7724, "voiarendal"),
+    ("Bærum", 59.8909, 10.5278, "rydebaerum", "voibaerum"),
+    ("Fredrikstad", 59.2181, 10.9298, "rydefredrikstad", "voifredrikstad"),
+    ("Kristiansand", 58.1467, 7.9956, "voikristiansand"),
+    ("Lillestrøm", 59.9560, 11.0492, "rydelillestrom", "voilillestrom"),
+    ("Moss", 59.4340, 10.6577, "voimoss"),
+    ("Oslo", 59.9139, 10.7522, "rydeoslo", "voioslo"),
+    ("Porsgrunn", 59.1405, 9.6561, "rydeporsgrunn"),
+    ("Sandefjord", 59.1313, 10.2166, "rydesandefjord"),
+    ("Sarpsborg", 59.2841, 11.1096, "rydesarpsborg"),
+    ("Skien", 59.2096, 9.6090, "rydeskien"),
+    ("Stavanger", 58.9700, 5.7331, "rydestavanger", "voistavanger"),
+    ("Tønsberg", 59.2675, 10.4076, "rydetonsberg"),
+    ("Tromsø", 69.6492, 18.9553, "rydetromso"),
+    ("Trondheim", 63.4305, 10.3951, "rydetrondheim", "voitrondheim"),
 )
 RADIUS_KM = 1.5
 CACHE_PATH = (
@@ -392,14 +398,7 @@ def add_elevation_data(location, vehicles):
     }
 
 
-def build_data(location):
-    lat = location["lat"]
-    lon = location["lon"]
-    system = min(SYSTEMS, key=lambda item: haversine_km(lat, lon, item[2], item[3]))
-    system_id, system_name, city_lat, city_lon = system
-    if haversine_km(lat, lon, city_lat, city_lon) > 80:
-        raise RuntimeError(f"No Ryde service area is near {location['label']}")
-
+def fetch_scooters(system_id, provider, lat, lon):
     types_payload = fetch_json(f"{ENTUR_BASE}/{system_id}/vehicle_types")
     scooter_types = {
         vehicle_type["vehicle_type_id"]: vehicle_type.get("max_range_meters")
@@ -409,22 +408,34 @@ def build_data(location):
     status_payload = fetch_json(f"{ENTUR_BASE}/{system_id}/vehicle_status")
 
     vehicles = []
-    for vehicle in status_payload.get("data", {}).get("vehicles", []):
+    entries = status_payload.get("data", {}).get("vehicles")
+    if not scooter_types or not isinstance(entries, list):
+        raise RuntimeError(f"Invalid {provider} scooter feed")
+    for vehicle in entries:
         if vehicle.get("vehicle_type_id") not in scooter_types:
             continue
         if vehicle.get("is_reserved") or vehicle.get("is_disabled"):
             continue
         vehicle_lat = vehicle.get("lat")
         vehicle_lon = vehicle.get("lon")
-        if not isinstance(vehicle_lat, (int, float)) or not isinstance(vehicle_lon, (int, float)):
+        if not (isinstance(vehicle_lat, (int, float)) and -90 <= vehicle_lat <= 90
+                and isinstance(vehicle_lon, (int, float)) and -180 <= vehicle_lon <= 180):
             continue
         distance = haversine_km(lat, lon, vehicle_lat, vehicle_lon)
         if distance > RADIUS_KM:
             continue
         current_range = vehicle.get("current_range_meters")
         maximum_range = scooter_types.get(vehicle.get("vehicle_type_id"))
+        charge = vehicle.get("current_fuel_percent")
+        battery = None
+        if isinstance(charge, (int, float)) and 0 <= charge <= 1:
+            battery = round(charge * 100)
+        elif (isinstance(current_range, (int, float))
+              and isinstance(maximum_range, (int, float)) and maximum_range > 0):
+            battery = max(0, min(100, round(current_range / maximum_range * 100)))
         vehicles.append(
             {
+                "provider": provider,
                 "vehicleId": vehicle.get("vehicle_id"),
                 "lat": vehicle_lat,
                 "lon": vehicle_lon,
@@ -434,15 +445,34 @@ def build_data(location):
                     if isinstance(current_range, (int, float))
                     else None
                 ),
-                "batteryPercent": (
-                    max(0, min(100, round(current_range / maximum_range * 100)))
-                    if isinstance(current_range, (int, float))
-                    and isinstance(maximum_range, (int, float))
-                    and maximum_range > 0
-                    else None
-                ),
+                "batteryPercent": battery,
             }
         )
+
+    return vehicles
+
+
+def build_data(location):
+    lat, lon = location["lat"], location["lon"]
+    city = min(SYSTEMS, key=lambda item: haversine_km(lat, lon, item[1], item[2]))
+    system_name, city_lat, city_lon, *systems = city
+    if haversine_km(lat, lon, city_lat, city_lon) > 80:
+        raise RuntimeError(f"No scooter service area is near {location['label']}")
+
+    vehicles = []
+    unavailable = []
+    with ThreadPoolExecutor(max_workers=len(systems)) as pool:
+        feeds = {}
+        for system_id in systems:
+            provider = "Voi" if system_id.startswith("voi") else "Ryde"
+            feeds[provider] = pool.submit(fetch_scooters, system_id, provider, lat, lon)
+        for provider, result in feeds.items():
+            try:
+                vehicles.extend(result.result())
+            except (RuntimeError, AttributeError, TypeError, KeyError, ValueError):
+                unavailable.append(provider)
+                if len(unavailable) == len(feeds):
+                    raise RuntimeError("Could not load scooter data from Entur")
 
     vehicles.sort(key=lambda item: item["distanceKm"])
     terrain = add_elevation_data(location, vehicles)
@@ -456,12 +486,8 @@ def build_data(location):
             vehicles[0]["uphillAdjustedDistanceKm"] if vehicles else None
         ),
         "terrain": terrain,
-        "rangeScale": {
-            "emptyKm": 0,
-            "fullKm": max(scooter_types.values()) / 1000,
-        },
-        "vehicles": vehicles[:250],
-        "lastUpdated": status_payload.get("last_updated"),
+        "unavailable": unavailable,
+        "vehicles": vehicles,
         "fetchedAt": int(time.time()),
     }
 
@@ -523,7 +549,7 @@ def main():
                 "location_unavailable"
                 if isinstance(error, LocationUnavailable)
                 else "outside_service_area"
-                if message.startswith("No Ryde service area")
+                if message.startswith("No scooter service area")
                 else "fetch_failed"
             )
             print(json.dumps({"error": message, "errorCode": code, "location": location}))

@@ -5,7 +5,7 @@
   "version": "2.3.0",
   "author": "Fredrik",
   "homepage": "https://github.com/FredrikMWold/omarchy-ryde-nearby",
-  "description": "Shows available Ryde scooters in a native map panel",
+  "description": "Shows available Ryde and Voi scooters in a native map panel",
   "kinds": [
     "bar-widget"
   ],

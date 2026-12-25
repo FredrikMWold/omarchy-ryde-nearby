@@ -50,18 +50,20 @@ Item {
 
     WheelHandler {
       id: wheel
-      acceptedDevices: Qt.platform.pluginName === "wayland"
-        ? PointerDevice.Mouse | PointerDevice.TouchPad
-        : PointerDevice.Mouse
+      acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
       onWheel: function(event) {
-        if (event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0) {
+        const pixels = event.pixelDelta
+        const smooth = pixels.x !== 0 || pixels.y !== 0
+        const delta = smooth ? pixels : event.angleDelta
+        if (delta.y === 0 || Math.abs(delta.x) > Math.abs(delta.y)) {
           event.accepted = false
           return
         }
-        var location = map.toCoordinate(point.position)
+        const location = map.toCoordinate(point.position)
+        const zoomDelta = smooth ? delta.y / 240 : delta.y / 480
         map.zoomLevel = Math.max(
           root.minimumZoomLevel,
-          Math.min(root.maximumZoomLevel, map.zoomLevel + event.angleDelta.y / 480)
+          Math.min(root.maximumZoomLevel, map.zoomLevel + zoomDelta)
         )
         map.alignCoordinateToPoint(location, point.position)
       }

@@ -163,7 +163,7 @@ class LocationTests(unittest.TestCase):
             owntracks, "latest", return_value=self.position
         ), patch.object(
             ryde_data, "build_data",
-            side_effect=RuntimeError("No Ryde service area is near Oslo"),
+            side_effect=RuntimeError("No scooter service area is near Oslo"),
         ):
             code, payload = self.run_main()
         self.assertEqual(code, 1)
@@ -277,16 +277,44 @@ class DistanceTests(unittest.TestCase):
                 ]
             }
         }
-        with patch.object(
-            ryde_data, "fetch_json", side_effect=[types, status]
-        ) as fetch:
+        def fetch_feed(url):
+            if url.endswith("/vehicle_types"):
+                return types
+            if "/voioslo/" in url:
+                nearby = status["data"]["vehicles"][0]
+                return {"data": {"vehicles": [
+                    {**nearby, "lat": 59.9105, "current_fuel_percent": 0.83},
+                    {**nearby, "is_reserved": True},
+                    {**nearby, "is_disabled": True},
+                ]}}
+            return status
+
+        with patch.object(ryde_data, "fetch_json", side_effect=fetch_feed) as fetch:
             data = ryde_data.build_data(position)
-        self.assertTrue(all("/rydeoslo/" in call.args[0] for call in fetch.call_args_list))
-        self.assertEqual(data["count"], 1)
-        self.assertAlmostEqual(data["nearestDistanceKm"], 0.1112, places=4)
-        self.assertEqual(data["vehicles"][0]["batteryPercent"], 50)
+        self.assertEqual({call.args[0].split("/")[-2] for call in fetch.call_args_list},
+                         {"rydeoslo", "voioslo"})
+        self.assertEqual(data["count"], 2)
+        self.assertAlmostEqual(data["nearestDistanceKm"], 0.0556, places=4)
+        self.assertEqual([(v["provider"], v["batteryPercent"]) for v in data["vehicles"]],
+                         [("Voi", 83), ("Ryde", 50)])
         self.assertEqual(data["terrain"]["confidence"], "unavailable")
         self.assertEqual(data["location"], position)
+
+    def test_one_feed_failure_keeps_other_scooters(self):
+        def fetch(system_id, provider, lat, lon):
+            if provider == "Ryde":
+                raise RuntimeError("Offline")
+            return [{"provider": provider, "distanceKm": 0.1}]
+
+        with patch.object(ryde_data, "fetch_scooters", side_effect=fetch):
+            data = ryde_data.build_data(ryde_data.manual_location(58.97, 5.73, "Stavanger"))
+        self.assertEqual(data["unavailable"], ["Ryde"])
+        self.assertEqual(data["vehicles"][0]["provider"], "Voi")
+
+    def test_all_feeds_down_is_not_an_empty_map(self):
+        with patch.object(ryde_data, "fetch_scooters", side_effect=RuntimeError("Offline")):
+            with self.assertRaisesRegex(RuntimeError, "Entur"):
+                ryde_data.build_data(ryde_data.manual_location(58.97, 5.73, "Stavanger"))
 
 
 if __name__ == "__main__":
