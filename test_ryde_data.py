@@ -300,6 +300,18 @@ class DistanceTests(unittest.TestCase):
         self.assertEqual(data["terrain"]["confidence"], "unavailable")
         self.assertEqual(data["location"], position)
 
+    def test_empty_voi_fleet_is_not_a_feed_failure(self):
+        feeds = [{"data": {"vehicle_types": []}}, {"data": {"vehicles": []}}]
+        with patch.object(ryde_data, "fetch_json", side_effect=feeds):
+            self.assertEqual(ryde_data.fetch_scooters("voistavanger", "Voi", 59, 6), [])
+
+    def test_missing_types_or_unclassified_fleet_still_fails(self):
+        for types, vehicles in [({}, []), ({"vehicle_types": []}, [{"vehicle_type_id": "a"}])]:
+            feeds = [{"data": types}, {"data": {"vehicles": vehicles}}]
+            with patch.object(ryde_data, "fetch_json", side_effect=feeds):
+                with self.assertRaisesRegex(RuntimeError, "Invalid Voi"):
+                    ryde_data.fetch_scooters("voistavanger", "Voi", 59, 6)
+
     def test_one_feed_failure_keeps_other_scooters(self):
         def fetch(system_id, provider, lat, lon):
             if provider == "Ryde":

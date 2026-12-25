@@ -400,16 +400,19 @@ def add_elevation_data(location, vehicles):
 
 def fetch_scooters(system_id, provider, lat, lon):
     types_payload = fetch_json(f"{ENTUR_BASE}/{system_id}/vehicle_types")
+    types = types_payload.get("data", {}).get("vehicle_types")
+    if not isinstance(types, list):
+        raise RuntimeError(f"Invalid {provider} scooter feed")
     scooter_types = {
         vehicle_type["vehicle_type_id"]: vehicle_type.get("max_range_meters")
-        for vehicle_type in types_payload.get("data", {}).get("vehicle_types", [])
+        for vehicle_type in types
         if vehicle_type.get("form_factor") == "scooter_standing"
     }
     status_payload = fetch_json(f"{ENTUR_BASE}/{system_id}/vehicle_status")
 
     vehicles = []
     entries = status_payload.get("data", {}).get("vehicles")
-    if not scooter_types or not isinstance(entries, list):
+    if not isinstance(entries, list) or (entries and not scooter_types):
         raise RuntimeError(f"Invalid {provider} scooter feed")
     for vehicle in entries:
         if vehicle.get("vehicle_type_id") not in scooter_types:
